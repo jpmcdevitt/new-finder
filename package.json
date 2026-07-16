@@ -1,0 +1,36 @@
+{
+  "name": "better-finder",
+  "productName": "Better Finder",
+  "version": "1.0.0",
+  "main": "main.js",
+  "build": {
+    "appId": "com.yourname.betterfinder",
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "build/icons/mac/icon.icns"
+    },
+    "dmg": {
+      "icon": "build/icons/mac/icon.icns"
+    },
+    "win": {
+      "icon": "build/icons/win/icon.ico"
+    },
+    "linux": {
+      "icon": "build/icons/linux"
+    }
+  },
+  "description": "A polished single-pane file manager for macOS",
+  "author": "",
+  "devDependencies": {
+    "electron": "^26.0.0",
+    "electron-builder": "^26.15.3"
+  },
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --mac --dir",
+    "dist": "electron-builder --mac"
+  }
+}

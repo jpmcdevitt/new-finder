@@ -1146,7 +1146,25 @@ btnHidden.addEventListener('click', () => {
 
 searchInput.addEventListener('input', applyFilterAndSort);
 searchInput.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { searchInput.value = ''; searchInput.blur(); applyFilterAndSort(); }
+  if (e.key === 'Escape') { searchInput.value = ''; searchInput.blur(); applyFilterAndSort(); return; }
+
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!filtered.length) return;
+    e.preventDefault();
+    const direction = e.key === 'ArrowDown' ? 1 : -1;
+    const start = selectedIdx >= 0 ? selectedIdx : (direction > 0 ? -1 : filtered.length);
+    const nextIdx = (start + direction + filtered.length) % filtered.length;
+    selectRow(nextIdx);
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    if (!filtered.length) return;
+    e.preventDefault();
+    const index = selectedIdx >= 0 ? selectedIdx : 0;
+    selectRow(index);
+    openEntry(index);
+  }
 });
 
 // ── Keyboard ──────────────────────────────────────────────────────────────────

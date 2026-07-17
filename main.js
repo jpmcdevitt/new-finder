@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFileSync, spawn } = require('child_process');
+const { copyItemsToDirectory, normalizeDropPaths } = require('./dragdrop');
 
 function applyDockIcon() {
   if (process.platform !== 'darwin') return;
@@ -29,6 +30,61 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.on('set-window-opaque', e => e.preventDefault());
+  win.webContents.on('did-finish-load', () => {
+    win.webContents.executeJavaScript(`window.__dragDropReady__ = true;`);
+  });
+
+  win.webContents.on('will-prevent-unload', e => e.preventDefault());
+  win.webContents.on('before-input-event', e => {
+    if (e.key === 'Escape') {
+      win.webContents.send('drag-drop-reset');
+    }
+  });
+
+  win.webContents.on('will-attach-webview', e => e.preventDefault());
+
+  win.webContents.on('did-navigate', () => {
+    win.webContents.send('drag-drop-reset');
+  });
+
+  win.webContents.on('did-start-navigation', () => {
+    win.webContents.send('drag-drop-reset');
+  });
+
+  win.webContents.on('did-fail-load', () => {
+    win.webContents.send('drag-drop-reset');
+  });
+
+  win.webContents.on('did-stop-loading', () => {
+    win.webContents.send('drag-drop-reset');
+  });
+
+  win.webContents.on('did-attach-webview', e => e.preventDefault());
+  win.webContents.on('did-create-window', e => e.preventDefault());
+
+  win.webContents.on('will-redirect', e => e.preventDefault());
+
+  win.webContents.on('will-navigate', e => e.preventDefault());
+
+  win.webContents.on('new-window', e => e.preventDefault());
+
+  win.webContents.session.on('will-download', e => e.preventDefault());
+
+  win.webContents.on('drop-files', (_e, files) => {
+    console.log('main drop-files event', JSON.stringify(files));
+    win.webContents.send('drag-drop-files', files);
+  });
+
+  win.webContents.on('drag-enter', (_e, dragData) => {
+    console.log('main drag-enter event', JSON.stringify(dragData));
+    win.webContents.send('drag-drop-enter', dragData?.files || []);
+  });
+
+  win.webContents.on('will-navigate', e => e.preventDefault());
+
   win.loadFile('index.html');
 }
 
@@ -141,6 +197,45 @@ ipcMain.handle('compress-entry', async (_e, filePath) => {
 ipcMain.handle('path-dirname', (_e, p) => path.dirname(p));
 ipcMain.handle('path-join', (_e, ...parts) => path.join(...parts));
 ipcMain.handle('path-exists', (_e, p) => { try { fs.accessSync(p); return true; } catch { return false; } });
+ipcMain.handle('start-drag', (_e, sourcePaths) => {
+  try {
+    const webContents = _e.sender;
+    const win = BrowserWindow.fromWebContents(webContents);
+    if (!win) return { ok: false, error: 'Window not available' };
+
+    const paths = (Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]).filter(Boolean);
+    if (!paths.length) return { ok: false, error: 'No files to drag' };
+
+    let icon;
+    const iconPath = path.join(__dirname, 'build/icons/mac/icon.icns');
+    if (fs.existsSync(iconPath)) {
+      icon = nativeImage.createFromPath(iconPath);
+    }
+
+    if (paths.length === 1) {
+      win.webContents.startDrag({ file: paths[0], icon });
+    } else {
+      win.webContents.startDrag({ files: paths, icon });
+    }
+
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('normalize-drop-paths', (_e, eventOrPaths) => {
+  try {
+    return normalizeDropPaths(eventOrPaths);
+  } catch (err) {
+    return [];
+  }
+});
+
+ipcMain.handle('drop-items', async (_e, targetDir, sourcePaths) => {
+  try {
+    const normalizedSourcePaths = normalizeDropPaths(sourcePaths || [], targetDir);
+    const copiedPaths = copyItemsToDirectory(normalizedSourcePaths, targetDir);
+    return { ok: true, copiedPaths };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
 
 ipcMain.handle('rename-entry', async (_e, oldPath, newName) => {
   try {

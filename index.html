@@ -434,6 +434,12 @@
     #empty.show { display: flex; }
     #empty-icon { font-size: 36px; }
 
+    #list-container.drag-over {
+      outline: 2px dashed var(--accent);
+      outline-offset: -8px;
+      background: rgba(110, 142, 251, 0.08);
+    }
+
     .context-menu {
       position: fixed;
       z-index: 250;
@@ -654,11 +660,111 @@ function fileIcon(entry) {
 }
 
 let toastTimer;
+let pendingDragPaths = null;
+let dragStartTimer = null;
+let dragDropActive = false;
+
 function showToast(msg) {
   toast.textContent = msg;
   toast.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+function queueDragStart(paths) {
+  if (!paths?.length) return;
+  pendingDragPaths = paths;
+  clearTimeout(dragStartTimer);
+  dragStartTimer = setTimeout(() => {
+    if (!pendingDragPaths?.length) return;
+    window.api.startDrag(pendingDragPaths);
+    pendingDragPaths = null;
+  }, 0);
+}
+
+function getEntryPathsFromIndex(index) {
+  if (index < 0 || !filtered[index]) return [];
+  const entry = filtered[index];
+  return [entry.fullPath];
+}
+
+function extractDroppedPaths(eventOrPaths) {
+  const paths = [];
+  const addPath = (value) => {
+    if (typeof value !== 'string') return;
+    const trimmed = value.trim();
+    if (!trimmed) return;
+
+    let normalized = trimmed;
+    if (/^file:\/\//i.test(normalized)) {
+      normalized = normalized.replace(/^file:\/\//i, '');
+      normalized = decodeURIComponent(normalized);
+      if (normalized.startsWith('localhost/')) {
+        normalized = normalized.slice('localhost/'.length);
+      }
+    }
+
+    if (normalized.startsWith('~/')) {
+      normalized = normalized.slice(2);
+    }
+
+    paths.push(normalized);
+  };
+
+  if (Array.isArray(eventOrPaths)) {
+    eventOrPaths.forEach(addPath);
+    return [...new Set(paths.filter(Boolean))];
+  }
+
+  if (typeof eventOrPaths === 'string') {
+    addPath(eventOrPaths);
+    return [...new Set(paths.filter(Boolean))];
+  }
+
+  const transfer = eventOrPaths?.dataTransfer;
+  const fileList = transfer?.files;
+  if (fileList?.length) {
+    for (const file of fileList) {
+      addPath(file?.path || file?.name);
+    }
+  }
+
+  if (!paths.length) {
+    for (const item of transfer?.items || []) {
+      if (item.kind !== 'file') continue;
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) {
+        addPath(entry.fullPath || entry.name);
+      } else if (item.getAsFile) {
+        const file = item.getAsFile();
+        addPath(file?.path || file?.name);
+      }
+    }
+  }
+
+  if (!paths.length) {
+    const uriList = transfer?.getData?.('text/uri-list') || transfer?.getData?.('text/plain') || '';
+    const uriCandidates = uriList.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+    uriCandidates.forEach(uri => addPath(uri));
+  }
+
+  return [...new Set(paths.filter(Boolean))];
+}
+
+async function handleDrop(eventOrPaths) {
+  const uniquePaths = extractDroppedPaths(eventOrPaths);
+  if (!uniquePaths.length) {
+    showToast('⚠️ No files were detected');
+    return;
+  }
+
+  const result = await window.api.dropItems(currentPath, uniquePaths);
+  if (result.ok) {
+    showToast(`📦 Added ${result.copiedPaths.length} item${result.copiedPaths.length !== 1 ? 's' : ''}`);
+    await navigate(currentPath);
+  } else {
+    showToast('⚠️ ' + result.error);
+  }
 }
 
 let contextMenuHideHandler = null;
@@ -899,6 +1005,7 @@ function renderTable() {
   filtered.forEach((entry, i) => {
     const tr = document.createElement('tr');
     tr.dataset.entryIndex = i;
+    tr.draggable = true;
     if (i === selectedIdx) tr.classList.add('selected');
 
     const tdName = document.createElement('td');
@@ -919,6 +1026,20 @@ function renderTable() {
     tr.appendChild(tdName); tr.appendChild(tdSize); tr.appendChild(tdKind); tr.appendChild(tdDate);
     tr.addEventListener('click', () => selectRow(i));
     tr.addEventListener('dblclick', () => openEntry(i));
+    tr.addEventListener('dragstart', event => {
+      const paths = getEntryPathsFromIndex(i);
+      if (paths.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.effectAllowed = 'copy';
+        selectRow(i);
+        queueDragStart(paths);
+      }
+    });
+    tr.addEventListener('dragend', () => {
+      clearTimeout(dragStartTimer);
+      pendingDragPaths = null;
+    });
     frag.appendChild(tr);
   });
   filebody.appendChild(frag);
@@ -1087,6 +1208,59 @@ function addBookmark() {
 btnBookmark.addEventListener('click', addBookmark);
 btnAddBM.addEventListener('click', addBookmark);
 
+// ── Drag and drop ───────────────────────────────────────────────────────────
+function isFileDragTransfer(dataTransfer) {
+  if (!dataTransfer) return false;
+  const types = Array.isArray(dataTransfer.types) ? dataTransfer.types : [];
+  const normalizedTypes = types.map(type => String(type).toLowerCase());
+  return !!(
+    dataTransfer.files?.length ||
+    dataTransfer.items?.length ||
+    normalizedTypes.includes('files') ||
+    normalizedTypes.some(type => type.includes('file') || type.includes('uri') || type.includes('text/plain') || type.includes('text/uri-list'))
+  );
+}
+
+function setDragActive(active) {
+  dragDropActive = active;
+  listContainer.classList.toggle('drag-over', active);
+}
+
+function handleDragEnterOrOver(e) {
+  if (!isFileDragTransfer(e.dataTransfer)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  setDragActive(true);
+}
+
+function handleDragLeave(e) {
+  if (e.relatedTarget && document.contains(e.relatedTarget)) return;
+  setDragActive(false);
+}
+
+window.addEventListener('dragenter', handleDragEnterOrOver, true);
+window.addEventListener('dragover', handleDragEnterOrOver, true);
+document.addEventListener('dragenter', handleDragEnterOrOver, true);
+document.addEventListener('dragover', handleDragEnterOrOver, true);
+
+document.addEventListener('dragleave', handleDragLeave, true);
+window.addEventListener('dragleave', handleDragLeave, true);
+
+async function handleDropEvent(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  setDragActive(false);
+  await handleDrop(e);
+}
+
+window.addEventListener('drop', handleDropEvent, true);
+document.addEventListener('drop', handleDropEvent, true);
+
+document.addEventListener('dragend', () => {
+  setDragActive(false);
+});
+
 // ── Context menu ────────────────────────────────────────────────────────────
 listContainer.addEventListener('contextmenu', e => {
   if (e.target.closest('#filebody')) return;
@@ -1189,6 +1363,18 @@ document.addEventListener('keydown', async e => {
   else if (mod && e.shiftKey && e.key === '.') { e.preventDefault(); showHidden = !showHidden; updateHiddenToggle(); navigate(currentPath); }
   else if (mod && e.key === '[') { e.preventDefault(); goBack(); }
   else if (mod && e.key === ']') { e.preventDefault(); goFwd(); }
+});
+
+window.api.onDragDropFiles(async (files) => {
+  if (!files?.length) return;
+  dragDropActive = false;
+  listContainer.classList.remove('drag-over');
+  await handleDrop(files);
+});
+
+window.api.onDragDropReset(() => {
+  dragDropActive = false;
+  listContainer.classList.remove('drag-over');
 });
 
 // ── Init ──────────────────────────────────────────────────────────────────────

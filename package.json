@@ -25,7 +25,7 @@
   "description": "A polished single-pane file manager for macOS",
   "author": "",
   "devDependencies": {
-    "electron": "^26.0.0",
+    "electron": "^43.1.1",
     "electron-builder": "^26.15.3"
   },
   "scripts": {

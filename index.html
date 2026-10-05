@@ -516,6 +516,10 @@
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
     Copy Path
   </button>
+  <button class="btn" id="btn-paste" title="Paste (⌘V)">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 4h-3.2a2 2 0 00-3.6 0H9a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V6a2 2 0 00-2-2z"/><path d="M9 4h6"/><path d="M12 10v6M9 13h6"/></svg>
+    Paste
+  </button>
   <button class="btn" id="btn-open" title="Open (⌘O)">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
     Open
@@ -603,6 +607,7 @@ const btnUp         = document.getElementById('btn-up');
 const btnBack       = document.getElementById('btn-back');
 const btnFwd        = document.getElementById('btn-fwd');
 const btnCopyPath   = document.getElementById('btn-copy-path');
+const btnPaste      = document.getElementById('btn-paste');
 const btnOpen       = document.getElementById('btn-open');
 const btnDelete     = document.getElementById('btn-delete');
 const btnRename     = document.getElementById('btn-rename');
@@ -645,6 +650,27 @@ function formatDate(iso) {
        + ' ' + d.toLocaleTimeString(undefined, { hour:'2-digit', minute:'2-digit' });
 }
 
+function buildDragPayload(sourcePaths) {
+  const normalizedPaths = (Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths])
+    .filter(Boolean)
+    .map(p => String(p).replace(/\\/g, '/'));
+
+  const fileUris = normalizedPaths.map(p => {
+    const absolutePath = p.startsWith('/') ? p : `/${p}`;
+    const encoded = absolutePath.split('/').map(segment => encodeURIComponent(segment)).join('/');
+    return `file://${encoded}`;
+  });
+
+  return {
+    normalizedPaths,
+    fileUris,
+    textUriList: fileUris.join('\n'),
+    textPlain: fileUris.join('\n'),
+  };
+}
+
+window.__dragPayloadBuilder__ = buildDragPayload;
+
 function fileIcon(entry) {
   if (entry.isDir) return '📁';
   const ext = (entry.name.split('.').pop() || '').toLowerCase();
@@ -661,7 +687,6 @@ function fileIcon(entry) {
 
 let toastTimer;
 let pendingDragPaths = null;
-let dragStartTimer = null;
 let dragDropActive = false;
 
 function showToast(msg) {
@@ -671,15 +696,17 @@ function showToast(msg) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
 }
 
+async function pasteIntoCurrentDir() {
+  const result = await window.api.pasteClipboard(currentPath);
+  if (result.ok) { showToast('📋 Pasted'); await refreshCurrentDir(); }
+  else showToast('⚠️ ' + result.error);
+}
+
 function queueDragStart(paths) {
   if (!paths?.length) return;
   pendingDragPaths = paths;
-  clearTimeout(dragStartTimer);
-  dragStartTimer = setTimeout(() => {
-    if (!pendingDragPaths?.length) return;
-    window.api.startDrag(pendingDragPaths);
-    pendingDragPaths = null;
-  }, 0);
+  window.api.startDrag(pendingDragPaths);
+  pendingDragPaths = null;
 }
 
 function getEntryPathsFromIndex(index) {
@@ -688,71 +715,62 @@ function getEntryPathsFromIndex(index) {
   return [entry.fullPath];
 }
 
-function extractDroppedPaths(eventOrPaths) {
-  const paths = [];
-  const addPath = (value) => {
-    if (typeof value !== 'string') return;
-    const trimmed = value.trim();
-    if (!trimmed) return;
-
-    let normalized = trimmed;
-    if (/^file:\/\//i.test(normalized)) {
-      normalized = normalized.replace(/^file:\/\//i, '');
-      normalized = decodeURIComponent(normalized);
-      if (normalized.startsWith('localhost/')) {
-        normalized = normalized.slice('localhost/'.length);
-      }
-    }
-
-    if (normalized.startsWith('~/')) {
-      normalized = normalized.slice(2);
-    }
-
-    paths.push(normalized);
-  };
-
+async function extractDroppedPaths(eventOrPaths) {
+  const rawPaths = [];
   if (Array.isArray(eventOrPaths)) {
-    eventOrPaths.forEach(addPath);
-    return [...new Set(paths.filter(Boolean))];
+    eventOrPaths.forEach(value => {
+      if (typeof value === 'string' && value.trim()) rawPaths.push(value.trim());
+    });
+    return rawPaths.length ? window.api.normalizeDropPaths(rawPaths, currentPath) : [];
   }
 
-  if (typeof eventOrPaths === 'string') {
-    addPath(eventOrPaths);
-    return [...new Set(paths.filter(Boolean))];
+  if (typeof eventOrPaths === 'string' && eventOrPaths.trim()) {
+    return window.api.normalizeDropPaths([eventOrPaths.trim()], currentPath);
   }
 
   const transfer = eventOrPaths?.dataTransfer;
   const fileList = transfer?.files;
+  const fallbackPaths = [];
   if (fileList?.length) {
     for (const file of fileList) {
-      addPath(file?.path || file?.name);
+        let filePath = '';
+        try { filePath = window.api.getPathForFile(file) || ''; } catch {}
+        if (filePath.trim()) rawPaths.push(filePath.trim());
+        else if (typeof file?.path === 'string' && file.path.trim()) rawPaths.push(file.path.trim());
+        else if (typeof file?.name === 'string' && file.name.trim()) fallbackPaths.push(file.name.trim());
     }
   }
 
-  if (!paths.length) {
+  if (!rawPaths.length) {
     for (const item of transfer?.items || []) {
       if (item.kind !== 'file') continue;
       const entry = item.webkitGetAsEntry?.();
       if (entry) {
-        addPath(entry.fullPath || entry.name);
+        if (entry.fullPath) rawPaths.push(entry.fullPath);
+        else if (entry.name) fallbackPaths.push(entry.name);
       } else if (item.getAsFile) {
         const file = item.getAsFile();
-        addPath(file?.path || file?.name);
+        let filePath = '';
+        try { filePath = window.api.getPathForFile(file) || ''; } catch {}
+        if (filePath.trim()) rawPaths.push(filePath.trim());
+        else if (typeof file?.path === 'string' && file.path.trim()) rawPaths.push(file.path.trim());
+        else if (typeof file?.name === 'string' && file.name.trim()) fallbackPaths.push(file.name.trim());
       }
     }
   }
 
-  if (!paths.length) {
-    const uriList = transfer?.getData?.('text/uri-list') || transfer?.getData?.('text/plain') || '';
-    const uriCandidates = uriList.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
-    uriCandidates.forEach(uri => addPath(uri));
-  }
+  const uriList = ['text/uri-list', 'public.file-url', 'text/plain']
+    .map(type => { try { return transfer?.getData?.(type) || ''; } catch { return ''; } })
+    .find(value => value) || '';
+  const uriCandidates = uriList.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+  uriCandidates.forEach(uri => rawPaths.push(uri));
+  if (!rawPaths.length) fallbackPaths.forEach(filePath => rawPaths.push(filePath));
 
-  return [...new Set(paths.filter(Boolean))];
+  return rawPaths.length ? window.api.normalizeDropPaths(rawPaths, currentPath) : [];
 }
 
 async function handleDrop(eventOrPaths) {
-  const uniquePaths = extractDroppedPaths(eventOrPaths);
+  const uniquePaths = await extractDroppedPaths(eventOrPaths);
   if (!uniquePaths.length) {
     showToast('⚠️ No files were detected');
     return;
@@ -816,11 +834,7 @@ function showContextMenu(x, y, entryIndex = null) {
   } else {
     items.push({ label: 'New folder', action: promptNewFolder });
     items.push({ label: 'New file', action: promptNewFile });
-    items.push({ label: 'Paste', action: async () => {
-      const result = await window.api.pasteClipboard(currentPath);
-      if (result.ok) { showToast('📋 Pasted'); await refreshCurrentDir(); }
-      else showToast('⚠️ ' + result.error);
-    }});
+    items.push({ label: 'Paste', action: pasteIntoCurrentDir });
     items.push({ label: 'Open terminal here', action: async () => {
       const result = await window.api.openTerminalHere(currentPath);
       if (!result.ok) showToast('⚠️ ' + result.error);
@@ -1031,13 +1045,25 @@ function renderTable() {
       if (paths.length) {
         event.preventDefault();
         event.stopPropagation();
-        event.dataTransfer.effectAllowed = 'copy';
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'copy';
+          event.dataTransfer.dropEffect = 'copy';
+          const payload = window.__dragPayloadBuilder__ ? window.__dragPayloadBuilder__(paths) : null;
+          if (payload) {
+            event.dataTransfer.setData('text/uri-list', payload.textUriList);
+            event.dataTransfer.setData('text/plain', payload.textPlain);
+            event.dataTransfer.setData('public.file-url', payload.fileUris[0]);
+            if (payload.fileUris.length === 1) {
+              const fileName = payload.normalizedPaths[0].split('/').pop() || 'item';
+              event.dataTransfer.setData('DownloadURL', `application/octet-stream:${fileName}:${payload.fileUris[0]}`);
+            }
+          }
+        }
         selectRow(i);
         queueDragStart(paths);
       }
     });
     tr.addEventListener('dragend', () => {
-      clearTimeout(dragStartTimer);
       pendingDragPaths = null;
     });
     frag.appendChild(tr);
@@ -1211,7 +1237,7 @@ btnAddBM.addEventListener('click', addBookmark);
 // ── Drag and drop ───────────────────────────────────────────────────────────
 function isFileDragTransfer(dataTransfer) {
   if (!dataTransfer) return false;
-  const types = Array.isArray(dataTransfer.types) ? dataTransfer.types : [];
+  const types = Array.from(dataTransfer.types || []);
   const normalizedTypes = types.map(type => String(type).toLowerCase());
   return !!(
     dataTransfer.files?.length ||
@@ -1301,6 +1327,7 @@ btnCopyPath.addEventListener('click', async () => {
   const target = selectedIdx >= 0 ? filtered[selectedIdx]?.fullPath : currentPath;
   await window.api.copyPath(target); showToast('📋 Path copied');
 });
+btnPaste.addEventListener('click', pasteIntoCurrentDir);
 btnOpen.addEventListener('click', () => openEntry());
 btnDelete.addEventListener('click', () => confirmDelete());
 btnRename.addEventListener('click', () => startRename());

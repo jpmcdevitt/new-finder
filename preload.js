@@ -1,4 +1,5 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+  getPathForFile: (file)              => webUtils.getPathForFile(file),
 
 contextBridge.exposeInMainWorld('api', {
   readDir:       (dirPath, showHidden) => ipcRenderer.invoke('read-dir', dirPath, showHidden),
@@ -17,7 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   pathJoin:      (...parts)            => ipcRenderer.invoke('path-join', ...parts),
   pathExists:    (p)                   => ipcRenderer.invoke('path-exists', p),
   startDrag:     (sourcePaths)         => ipcRenderer.invoke('start-drag', sourcePaths),
-  normalizeDropPaths: (eventOrPaths)    => ipcRenderer.invoke('normalize-drop-paths', eventOrPaths),
+  normalizeDropPaths: (eventOrPaths, baseDir) => ipcRenderer.invoke('normalize-drop-paths', eventOrPaths, baseDir),
   dropItems:     (targetDir, sourcePaths) => ipcRenderer.invoke('drop-items', targetDir, sourcePaths),
   renameEntry:   (oldPath, newName)    => ipcRenderer.invoke('rename-entry', oldPath, newName),
   deleteEntry:   (filePath, isDir)     => ipcRenderer.invoke('delete-entry', filePath, isDir),

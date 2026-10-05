@@ -5,9 +5,19 @@ const os = require('os');
 const { execFileSync, spawn } = require('child_process');
 const { copyItemsToDirectory, normalizeDropPaths } = require('./dragdrop');
 
+function getMacIconPath() {
+  const candidates = app.isPackaged
+    ? [
+      path.join(process.resourcesPath, 'icon.icns'),
+      path.join(process.resourcesPath, 'app.asar.unpacked/build/icons/mac/icon.icns'),
+    ]
+    : [path.join(__dirname, 'build/icons/mac/icon.icns')];
+  return candidates.find(candidate => fs.existsSync(candidate)) || candidates[0];
+}
+
 function applyDockIcon() {
   if (process.platform !== 'darwin') return;
-  const iconPath = path.join(__dirname, 'build/icons/mac/icon.icns');
+  const iconPath = getMacIconPath();
   if (!fs.existsSync(iconPath)) return;
   try {
     app.dock.setIcon(nativeImage.createFromPath(iconPath));
@@ -206,24 +216,38 @@ ipcMain.handle('start-drag', (_e, sourcePaths) => {
     const paths = (Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]).filter(Boolean);
     if (!paths.length) return { ok: false, error: 'No files to drag' };
 
-    let icon;
-    const iconPath = path.join(__dirname, 'build/icons/mac/icon.icns');
-    if (fs.existsSync(iconPath)) {
-      icon = nativeImage.createFromPath(iconPath);
+    const iconPath = getMacIconPath();
+    const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+    const dragIcon = icon && !icon.isEmpty() ? icon : undefined;
+    if (process.platform === 'darwin' && !dragIcon) {
+      console.warn(`Could not load macOS drag icon from ${iconPath}`);
     }
 
-    if (paths.length === 1) {
-      win.webContents.startDrag({ file: paths[0], icon });
+    const validPaths = paths
+      .filter(p => typeof p === 'string' && fs.existsSync(p))
+      .map(p => path.resolve(p));
+    if (!validPaths.length) return { ok: false, error: 'No existing files to drag' };
+
+    if (process.platform === 'darwin') {
+      const dragData = validPaths.length === 1
+        ? { file: validPaths[0], icon: dragIcon }
+        : { files: validPaths, icon: dragIcon };
+      win.webContents.startDrag(dragData);
+      return { ok: true };
+    }
+
+    if (validPaths.length === 1) {
+      win.webContents.startDrag({ file: validPaths[0], icon: dragIcon });
     } else {
-      win.webContents.startDrag({ files: paths, icon });
+      win.webContents.startDrag({ files: validPaths, icon: dragIcon });
     }
 
     return { ok: true };
   } catch (err) { return { ok: false, error: err.message }; }
 });
-ipcMain.handle('normalize-drop-paths', (_e, eventOrPaths) => {
+ipcMain.handle('normalize-drop-paths', (_e, eventOrPaths, baseDir) => {
   try {
-    return normalizeDropPaths(eventOrPaths);
+    return normalizeDropPaths(eventOrPaths, baseDir);
   } catch (err) {
     return [];
   }

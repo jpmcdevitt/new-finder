@@ -528,6 +528,10 @@
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>
     Delete
   </button>
+  <button class="btn" id="btn-stamp" title="Create a dated backup of the selected file">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    Stamp
+  </button>
   <div class="sep"></div>
   <button class="btn" id="btn-bookmark" title="Bookmark this folder">⭐ Bookmark</button>
   <span style="flex:1"></span>
@@ -610,6 +614,7 @@ const btnCopyPath   = document.getElementById('btn-copy-path');
 const btnPaste      = document.getElementById('btn-paste');
 const btnOpen       = document.getElementById('btn-open');
 const btnDelete     = document.getElementById('btn-delete');
+const btnStamp      = document.getElementById('btn-stamp');
 const btnRename     = document.getElementById('btn-rename');
 const btnNewFolder  = document.getElementById('btn-new-folder');
 const btnNewFile    = document.getElementById('btn-new-file');
@@ -1330,6 +1335,14 @@ btnCopyPath.addEventListener('click', async () => {
 btnPaste.addEventListener('click', pasteIntoCurrentDir);
 btnOpen.addEventListener('click', () => openEntry());
 btnDelete.addEventListener('click', () => confirmDelete());
+btnStamp.addEventListener('click', async () => {
+  const entry = filtered[selectedIdx];
+  if (!entry) { showToast('⚠️ Select a file to stamp'); return; }
+  if (entry.isDir) { showToast('⚠️ Stamp only works on files'); return; }
+  const result = await window.api.stampFile(entry.fullPath);
+  if (result.ok) showToast(`🕒 Stamped "${entry.name}"`);
+  else showToast('⚠️ ' + result.error);
+});
 btnRename.addEventListener('click', () => startRename());
 btnNewFolder.addEventListener('click', promptNewFolder);
 btnNewFile.addEventListener('click', promptNewFile);

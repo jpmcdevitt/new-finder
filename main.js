@@ -2,8 +2,9 @@ const { app, BrowserWindow, ipcMain, clipboard, shell, dialog, nativeImage } = r
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFileSync, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { copyItemsToDirectory, normalizeDropPaths } = require('./dragdrop');
+const STAMP_SCRIPT_PATH = '/Users/jmcdevitt/bin/stamp.py';
 
 function getMacIconPath() {
   const candidates = app.isPackaged
@@ -202,6 +203,20 @@ ipcMain.handle('compress-entry', async (_e, filePath) => {
     }
     execFileSync('zip', ['-r', archivePath, baseName], { cwd: dir });
     return { ok: true, archivePath };
+  } catch (err) { return { ok: false, error: err.message }; }
+});
+ipcMain.handle('stamp-file', async (_e, filePath) => {
+  try {
+    if (typeof filePath !== 'string' || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+      return { ok: false, error: 'Select an existing file to stamp' };
+    }
+    if (!fs.existsSync(STAMP_SCRIPT_PATH)) return { ok: false, error: `Stamp script not found: ${STAMP_SCRIPT_PATH}` };
+    return await new Promise(resolve => {
+      execFile('python3', [STAMP_SCRIPT_PATH, filePath], { timeout: 30000 }, (err, _stdout, stderr) => {
+        if (err) resolve({ ok: false, error: stderr.trim() || err.message });
+        else resolve({ ok: true });
+      });
+    });
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('path-dirname', (_e, p) => path.dirname(p));

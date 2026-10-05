@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   openWith:      (filePath, appPath)   => ipcRenderer.invoke('open-with', filePath, appPath),
   openTerminalHere: (targetPath)       => ipcRenderer.invoke('open-terminal-here', targetPath),
   compressEntry: (filePath)            => ipcRenderer.invoke('compress-entry', filePath),
+  stampFile:     (filePath)            => ipcRenderer.invoke('stamp-file', filePath),
   pathDirname:   (p)                   => ipcRenderer.invoke('path-dirname', p),
   pathJoin:      (...parts)            => ipcRenderer.invoke('path-join', ...parts),
   pathExists:    (p)                   => ipcRenderer.invoke('path-exists', p),
